@@ -380,7 +380,7 @@ class PocketTtsEngine : TtsEngine {
             val res = session.run(
                 mapOf(
                     "sequence" to tSeq,
-                    "text_embeddings" to tTxt,
+                    "text_emb" to tTxt,
                     "offset" to tOff,
                     "noise" to tNoi,
                     "cache" to tCac
@@ -431,7 +431,7 @@ class PocketTtsEngine : TtsEngine {
             val res = session.run(
                 mapOf(
                     "sequence" to tSeq,
-                    "text_embeddings" to tTxt,
+                    "text_emb" to tTxt,
                     "offset" to tOff,
                     "noise" to tNoi,
                     "cache" to tCac
