@@ -323,9 +323,11 @@ object PronunciationHelper {
     private const val KEY_RULES = "rules_text"
     private const val KEY_STRIP = "strip_tags"
 
-    private val STANDALONE_TAG_REGEX = Regex("(?m)^\s*(?:نراتور|راوی|گوینده|Narrator)\s*[:：\-]?\s*$", RegexOption.IGNORE_CASE)
-    private val PREFIX_TAG_REGEX = Regex("(?m)^\s*(?:نراتور|راوی|گوینده|Narrator)\s*[:：]\s*", RegexOption.IGNORE_CASE)
-    private val BRACKET_NOTE_REGEX = Regex("\[[^\]]{1,40}\]")
+    private val STANDALONE_TAG_REGEX = Regex("""(?m)^\s*(?:نراتور|راوی|گوینده|Narrator)\s*[:：\-]?\s*$""", RegexOption.IGNORE_CASE)
+    private val PREFIX_TAG_REGEX = Regex("""(?m)^\s*(?:نراتور|راوی|گوینده|Narrator)\s*[:：]\s*""", RegexOption.IGNORE_CASE)
+    private val BRACKET_NOTE_REGEX = Regex("""\[[^\]]{1,40}\]""")
+    private val MULTI_SPACE_REGEX = Regex("""[ \t]{2,}""")
+    private val MULTI_NEWLINE_REGEX = Regex("""\n{3,}""")
 
     fun loadRules(context: Context): String =
         context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_RULES, "") ?: ""
@@ -359,8 +361,8 @@ object PronunciationHelper {
                 }
             }
         }
-        return out.replace(Regex("[ \t]{2,}"), " ").replace(Regex("\n{3,}"), "
-
-").trim()
+        out = MULTI_SPACE_REGEX.replace(out, " ")
+        out = MULTI_NEWLINE_REGEX.replace(out, "\n\n")
+        return out.trim()
     }
 }

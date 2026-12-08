@@ -951,9 +951,7 @@ fun BookStudioScreen(
                         PronunciationHelper.saveRules(context, it)
                     },
                     label = { Text("واژه‌نامه تلفظ (هر خط: کلمه = تلفظ درست)", fontSize = 11.sp) },
-                    placeholder = { Text("مثلاً:
-غور = قُرچ
-ریش‌سفیدان = ریش سفیدان", fontSize = 11.sp) },
+                    placeholder = { Text("مثلاً: غور = قُرچ", fontSize = 11.sp) },
                     minLines = 2,
                     maxLines = 5,
                     modifier = Modifier.fillMaxWidth()
