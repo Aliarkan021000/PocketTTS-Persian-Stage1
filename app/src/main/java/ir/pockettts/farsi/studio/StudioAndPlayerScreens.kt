@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -98,6 +99,14 @@ fun BookStudioScreen(
     var activeVoice by remember { mutableStateOf(onlineEngine.selectedVoice) }
     var activeStyle by remember { mutableStateOf(onlineEngine.selectedStyle) }
     var isRendering by remember { mutableStateOf(false) }
+    var renderProgress by remember { mutableFloatStateOf(0f) }
+    var stripScriptTags by remember { mutableStateOf(PronunciationHelper.loadStripTags(context)) }
+    var pronRulesText by remember { mutableStateOf(PronunciationHelper.loadRules(context)) }
+    val rootView = LocalView.current
+    DisposableEffect(isRendering) {
+        rootView.keepScreenOn = isRendering
+        onDispose { rootView.keepScreenOn = false }
+    }
     var statusBanner by remember { mutableStateOf("آماده ایمپورت کتاب یا تولید فصل‌ها") }
     var showCancelBookDialog by remember { mutableStateOf(false) }
     var showDeleteBookDialog by remember { mutableStateOf(false) }
@@ -250,7 +259,8 @@ fun BookStudioScreen(
     }
 
     suspend fun renderSingleChapter(chapter: StudioChapter, offlineDir: File): StudioChapter {
-        val batches = ChapterSplitter.splitTextIntoBatches(chapter.text, maxChars = 650)
+        val cleanedChapterText = PronunciationHelper.prepareForTts(chapter.text, pronRulesText, stripScriptTags)
+        val batches = ChapterSplitter.splitTextIntoBatches(cleanedChapterText.ifBlank { chapter.text }, maxChars = 650)
         val tempWavs = ArrayList<File>(batches.size)
         // موتور انتخاب‌شده دقیقاً همان اجرا می‌شود (Pocket / آنلاین / Kokoro)
         val engine: TtsEngine = EngineResolver.resolve(selectedEngineKey, pocketEngine, onlineEngine, secondaryEngine)
@@ -269,6 +279,7 @@ fun BookStudioScreen(
             val reusable = partFile.exists() && partFile.length() > 44L
             if (!reusable) {
                 statusBanner = "تولید «${chapter.title}» (بخش ${bIdx + 1} از ${batches.size})..."
+                if (batches.isNotEmpty()) renderProgress = ((bIdx + 0.5f) / batches.size.toFloat()).coerceIn(0.05f, 0.95f)
                 withContext(Dispatchers.IO) {
                     engine.synthesizeToWav(batchText, partFile, null)
                 }
@@ -382,7 +393,20 @@ fun BookStudioScreen(
                             strokeWidth = 2.dp,
                             color = Color(0xFFFFFFFF)
                         )
-                        Text("در حال تولید صدا...", fontSize = 11.sp, color = Color(0xFFFFFFFF))
+                        Text("در حال تولید صدا (${(renderProgress * 100).toInt()}%) — صفحه روشن می‌ماند", fontSize = 11.sp, color = Color(0xFFFFFFFF))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp)
+                            .background(Color(0xFF27272A), RoundedCornerShape(4.dp))
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(renderProgress.coerceIn(0.04f, 1f))
+                                .fillMaxHeight()
+                                .background(Color(0xFFFFFFFF), RoundedCornerShape(4.dp))
+                        )
                     }
                 }
             }
@@ -566,39 +590,46 @@ fun BookStudioScreen(
             colors = CardDefaults.cardColors(containerColor = Color(0xFF151519))
         ) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("⚙️ پوشه مدل و وضعیت موتور", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFD4D4D8))
-
-                OutlinedTextField(
-                    value = modelDir.absolutePath,
-                    onValueChange = {
-                        modelDir = File(it)
-                        ModelSettings.setModelDir(context, modelDir)
-                        engineReport = null
-                    },
-                    label = { Text("مسیر پوشه مدل‌ها (مشترک با صفحه تست)", fontSize = 11.sp) },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = { modelDirPicker.launch(null) },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("📁 انتخاب پوشه از گوشی", fontSize = 11.sp) }
-                    OutlinedButton(
-                        onClick = { onRequestStoragePermission() },
-                        modifier = Modifier.weight(1f)
-                    ) { Text("🔑 مجوز دسترسی", fontSize = 11.sp) }
-                }
-
                 Text(
-                    text = if (ModelSettings.hasAllFilesAccess())
-                        "مجوز دسترسی به فایل‌ها: داده شده ✅"
-                    else
-                        "مجوز دسترسی به فایل‌ها: داده نشده ⚠️ (برای خواندن مدل از حافظه لازم است)",
-                    fontSize = 11.sp,
-                    color = if (ModelSettings.hasAllFilesAccess()) Color(0xFF34D399) else Color(0xFFFFFFFF)
+                    text = if (selectedEngineKey == "online") "⚡ وضعیت سرور آنلاین و تست نمونه" else "⚙️ پوشه مدل آفلاین و وضعیت موتور",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = Color(0xFFD4D4D8)
                 )
+
+                if (selectedEngineKey != "online") {
+                    OutlinedTextField(
+                        value = modelDir.absolutePath,
+                        onValueChange = {
+                            modelDir = File(it)
+                            ModelSettings.setModelDir(context, modelDir)
+                            engineReport = null
+                        },
+                        label = { Text("مسیر پوشه مدل‌ها (مشترک با صفحه تست)", fontSize = 11.sp) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { modelDirPicker.launch(null) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("📁 انتخاب پوشه از گوشی", fontSize = 11.sp) }
+                        OutlinedButton(
+                            onClick = { onRequestStoragePermission() },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("🔑 مجوز دسترسی", fontSize = 11.sp) }
+                    }
+
+                    Text(
+                        text = if (ModelSettings.hasAllFilesAccess())
+                            "مجوز دسترسی به فایل‌ها: داده شده ✅"
+                        else
+                            "مجوز دسترسی به فایل‌ها: داده نشده ⚠️ (برای خواندن مدل از حافظه لازم است)",
+                        fontSize = 11.sp,
+                        color = if (ModelSettings.hasAllFilesAccess()) Color(0xFF34D399) else Color(0xFFFFFFFF)
+                    )
+                }
 
                 Button(
                     enabled = !isRendering && !sampleBusy,
@@ -684,8 +715,9 @@ fun BookStudioScreen(
                                         statusBanner = initRes.message
                                         return@launch
                                     }
-                                    val sampleText = ChapterSplitter.splitTextIntoBatches(activeChapter.text, maxChars = 420).firstOrNull()
-                                        ?: activeChapter.text.take(420)
+                                    val cleanSampleSrc = PronunciationHelper.prepareForTts(activeChapter.text, pronRulesText, stripScriptTags).ifBlank { activeChapter.text }
+                                    val sampleText = ChapterSplitter.splitTextIntoBatches(cleanSampleSrc, maxChars = 420).firstOrNull()
+                                        ?: cleanSampleSrc.take(420)
                                     val out = File(studioDir, "sample_preview.wav")
                                     statusBanner = "در حال ساخت نمونه کوتاه..."
                                     withContext(Dispatchers.IO) {
@@ -891,6 +923,44 @@ fun BookStudioScreen(
             }
         }
 
+        // کارت پاک‌ساز برچسب‌ها و واژه‌نامه اصلاح تلفظ
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF151519))
+        ) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("🎛️ پاک‌ساز متن و اصلاح تلفظ", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = Color(0xFFFFFFFF))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("حذف خودکار تگ‌ها (نراتور:، راوی:، [مکث])", fontSize = 12.sp, color = Color(0xFFD4D4D8))
+                    Switch(
+                        checked = stripScriptTags,
+                        onCheckedChange = {
+                            stripScriptTags = it
+                            PronunciationHelper.saveStripTags(context, it)
+                        }
+                    )
+                }
+                OutlinedTextField(
+                    value = pronRulesText,
+                    onValueChange = {
+                        pronRulesText = it
+                        PronunciationHelper.saveRules(context, it)
+                    },
+                    label = { Text("واژه‌نامه تلفظ (هر خط: کلمه = تلفظ درست)", fontSize = 11.sp) },
+                    placeholder = { Text("مثلاً:
+غور = قُرچ
+ریش‌سفیدان = ریش سفیدان", fontSize = 11.sp) },
+                    minLines = 2,
+                    maxLines = 5,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
         // کارت ۳: تولید کل کتاب و ارسال به پلیر
         Card(
             shape = RoundedCornerShape(16.dp),
@@ -921,6 +991,7 @@ fun BookStudioScreen(
                                     val ch = nextList[i]
                                     if (ch.text.isBlank()) continue
                                     if (ch.status != "done" || ch.wavPath == null || !File(ch.wavPath!!).exists()) {
+                                        renderProgress = (i.toFloat() / nextList.size.coerceAtLeast(1).toFloat()).coerceIn(0.02f, 0.98f)
                                         statusBanner = "در حال ضبط فصل ${i + 1} از ${nextList.size}: ${ch.title}"
                                         val res = renderSingleChapter(ch, modelDir)
                                         nextList[i] = res
@@ -935,6 +1006,7 @@ fun BookStudioScreen(
                                     val totalDur = withContext(Dispatchers.IO) {
                                         WavStitcher.concatenateWavFiles(wavs, outFull, gapMs = gapMs)
                                     }
+                                    renderProgress = 1f
                                     fullBookWavPath = outFull.absolutePath
                                     persistNow(fullPath = fullBookWavPath, chs = nextList)
                                     statusBanner = "کل کتاب با موفقیت ساخته و متصل شد (${formatSecondsMmSs(totalDur)})."

@@ -556,6 +556,41 @@ object WavStitcher {
         return ParsedWav(sampleRate, channels, pcm)
     }
 
+    private fun normalizePcm16(pcm: ByteArray): ByteArray {
+        val sampleCount = pcm.size / 2
+        if (sampleCount < 200) return pcm
+        val buf = ByteBuffer.wrap(pcm).order(ByteOrder.LITTLE_ENDIAN)
+        var sumSq = 0.0
+        var active = 0
+        var peak = 0
+        for (i in 0 until sampleCount) {
+            val v = buf.getShort(i * 2).toInt()
+            val a = kotlin.math.abs(v)
+            if (a > peak) peak = a
+            if (a > 320) {
+                val f = v / 32768.0
+                sumSq += f * f
+                active++
+            }
+        }
+        if (active < 100 || peak < 300) return pcm
+        val rms = kotlin.math.sqrt(sumSq / active)
+        if (rms < 1e-4) return pcm
+        val targetRms = 0.14
+        var gain = (targetRms / rms).coerceIn(0.65, 2.2)
+        if (peak * gain > 31200.0) {
+            gain = 31200.0 / peak.toDouble()
+        }
+        if (kotlin.math.abs(gain - 1.0) < 0.04) return pcm
+        val out = ByteArray(pcm.size)
+        val outBuf = ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until sampleCount) {
+            val scaled = (buf.getShort(i * 2).toDouble() * gain).toInt().coerceIn(-32767, 32767)
+            outBuf.putShort(i * 2, scaled.toShort())
+        }
+        return out
+    }
+
     fun concatenateWavFiles(
         inputs: List<File>,
         outputFile: File,
@@ -591,7 +626,7 @@ object WavStitcher {
         FileOutputStream(outputFile).use { fos ->
             fos.write(hdr.array())
             parsed.forEachIndexed { idx, w ->
-                fos.write(w.pcm16Bytes)
+                fos.write(normalizePcm16(w.pcm16Bytes))
                 if (idx < parsed.lastIndex && silence.isNotEmpty()) {
                     fos.write(silence)
                 }

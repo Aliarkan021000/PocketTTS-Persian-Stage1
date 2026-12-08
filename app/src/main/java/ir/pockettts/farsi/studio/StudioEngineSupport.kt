@@ -132,6 +132,30 @@ object EngineStatusInspector {
         modelDir: File,
         initResult: EngineInitResult?
     ): EngineStatusReport {
+        if (engineKey == EngineResolver.KEY_ONLINE) {
+            val ok = initResult?.ready == true
+            return EngineStatusReport(
+                engineKey = engineKey,
+                engineName = engine.engineName,
+                modelDir = initResult?.modelDir ?: "",
+                dirExists = true,
+                files = listOf(
+                    EngineFileStatus(
+                        fileName = "Online API (/api/persian/tts)",
+                        exists = ok,
+                        sizeBytes = 0L,
+                        plausible = ok,
+                        note = if (ok) "متصل" else "عدم اتصال"
+                    )
+                ),
+                missingCount = if (ok) 0 else 1,
+                invalidCount = 0,
+                sessionsCreated = ok,
+                ready = ok,
+                message = if (ok) "سرور آنلاین ۵ گوینده متصل و آماده تولید است." else (initResult?.message ?: "اتصال به سرور برقرار نشد.")
+            )
+        }
+
         val checks = try {
             engine.checkModelDirectory(modelDir)
         } catch (_: Throwable) {
@@ -290,5 +314,53 @@ class RenderCancellation {
 
     fun throwIfCancelled() {
         if (cancelled) throw RenderCancelledException()
+    }
+}
+
+/** پاک‌ساز خودکار برچسب‌های نمایشنامه (مثل نراتور:) و واژه‌نامه اختصاصی اصلاح تلفظ */
+object PronunciationHelper {
+    private const val PREF = "pockettts_pron_rules_v1"
+    private const val KEY_RULES = "rules_text"
+    private const val KEY_STRIP = "strip_tags"
+
+    private val STANDALONE_TAG_REGEX = Regex("(?m)^\s*(?:نراتور|راوی|گوینده|Narrator)\s*[:：\-]?\s*$", RegexOption.IGNORE_CASE)
+    private val PREFIX_TAG_REGEX = Regex("(?m)^\s*(?:نراتور|راوی|گوینده|Narrator)\s*[:：]\s*", RegexOption.IGNORE_CASE)
+    private val BRACKET_NOTE_REGEX = Regex("\[[^\]]{1,40}\]")
+
+    fun loadRules(context: Context): String =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getString(KEY_RULES, "") ?: ""
+
+    fun saveRules(context: Context, rules: String) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putString(KEY_RULES, rules).apply()
+    }
+
+    fun loadStripTags(context: Context): Boolean =
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).getBoolean(KEY_STRIP, true)
+
+    fun saveStripTags(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREF, Context.MODE_PRIVATE).edit().putBoolean(KEY_STRIP, enabled).apply()
+    }
+
+    fun prepareForTts(text: String, rulesRaw: String, stripTags: Boolean): String {
+        var out = text
+        if (stripTags) {
+            out = STANDALONE_TAG_REGEX.replace(out, "")
+            out = PREFIX_TAG_REGEX.replace(out, "")
+            out = BRACKET_NOTE_REGEX.replace(out, " ")
+        }
+        rulesRaw.lines().forEach { line ->
+            val trimmed = line.trim()
+            if (trimmed.isNotEmpty() && !trimmed.startsWith("#") && "=" in trimmed) {
+                val idx = trimmed.indexOf('=')
+                val src = trimmed.substring(0, idx).trim()
+                val dst = trimmed.substring(idx + 1).trim()
+                if (src.isNotEmpty()) {
+                    out = out.replace(src, dst)
+                }
+            }
+        }
+        return out.replace(Regex("[ \t]{2,}"), " ").replace(Regex("\n{3,}"), "
+
+").trim()
     }
 }
